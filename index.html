@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live Lyrics</title>
+<style>
+:root{--bg:#121212;--fg:#fff;--dim:#8a8a8a;--accent:#1ed760;--card:#1e1e1e}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button{font:inherit;color:var(--fg);background:var(--card);border:1px solid #333;border-radius:8px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+code{background:var(--card);padding:2px 6px;border-radius:4px;user-select:all}
+
+#setup{max-width:560px;margin:8vh auto;padding:0 20px;line-height:1.55}
+#setup input{width:100%;padding:10px;border-radius:8px;border:1px solid #333;background:var(--card);color:var(--fg);margin:6px 0 12px;font:inherit}
+#setup button.primary{background:var(--accent);color:#000;border:0;font-weight:700;padding:10px 18px}
+#err{color:#ff6b6b}
+
+#placeholder{display:none;height:100vh;align-items:center;justify-content:center;color:var(--dim);text-align:center;padding:20px}
+body.popped #placeholder{display:flex}
+
+#panel{position:relative;display:flex;flex-direction:column;height:100vh;--fs:28px}
+#head{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #262626}
+#art{width:48px;height:48px;border-radius:6px;background:var(--card);object-fit:cover;flex:none}
+#meta{min-width:0;flex:1}
+#title,#artist{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#title{font-weight:700}
+#artist{color:var(--dim);font-size:.85em}
+#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 12px;border-bottom:1px solid #262626;font-size:.8em}
+#off{color:var(--dim);min-width:3.2em;text-align:center}
+#panel.compact #bar{display:none;position:absolute;left:0;right:0;bottom:0;background:rgba(18,18,18,.96);border-top:1px solid #262626;border-bottom:0;z-index:2}
+#panel.compact:hover #bar{display:flex}
+
+#lyrics{position:relative;flex:1;overflow-y:auto;padding:40vh 16px;text-align:center;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+#lyrics::-webkit-scrollbar{display:none}
+.line{font-size:var(--fs);font-weight:700;line-height:1.3;margin:.45em 0;opacity:.32;transform:scale(.96);transition:opacity .25s,transform .25s,color .25s}
+.line.active{opacity:1;transform:scale(1);color:var(--accent)}
+#lyrics.plain{padding:16px 16px 60px}
+#lyrics.plain .line{opacity:.9;font-weight:600;transform:none}
+.msg{color:var(--dim);font-size:1rem;margin-top:-30vh;padding:0 10px}
+#lyrics.plain .msg{margin-top:20vh}
+</style>
+</head>
+<body>
+
+<div id="setup" hidden>
+  <h2>Live Lyrics for Spotify</h2>
+  <p>One-time setup (2 minutes):</p>
+  <ol>
+    <li>Open the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener" style="color:var(--accent)">Spotify Developer Dashboard</a> and create an app.</li>
+    <li>Add this exact Redirect URI to the app: <code id="redir"></code></li>
+    <li>Paste the app's <b>Client ID</b> below and connect.</li>
+  </ol>
+  <label for="cid">Client ID</label>
+  <input id="cid" placeholder="e.g. 3f1a9c...">
+  <button class="primary" id="connect">Connect Spotify</button>
+  <p id="err"></p>
+</div>
+
+<div id="placeholder">Lyrics are floating in the pop-out window.<br>Close it to bring them back here.</div>
+
+<div id="panel" hidden>
+  <div id="head">
+    <img id="art" alt="">
+    <div id="meta"><div id="title">Waiting for Spotify…</div><div id="artist"></div></div>
+  </div>
+  <div id="bar">
+    <button id="fsDown" title="Smaller text">A−</button>
+    <button id="fsUp" title="Larger text">A+</button>
+    <button id="offDown" title="Lyrics appear later">Sync −</button>
+    <span id="off">0.0s</span>
+    <button id="offUp" title="Lyrics appear earlier">Sync +</button>
+    <button id="pop" title="Float lyrics in a small always-on-top window">⧉ Pop out</button>
+    <button id="logout">Log out</button>
+  </div>
+  <div id="lyrics"></div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const LS = localStorage;
+const SCOPES = 'user-read-currently-playing user-read-playback-state';
+const API = 'https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode';
+const redirectUri = location.origin + location.pathname;
+const isMini = new URLSearchParams(location.search).has('mini');
+
+const panel = $('#panel'), box = $('#lyrics');
+let st = null, cur = null, lyr = null, els = [], active = -1;
+let busy = false, lastPoll = 0, pauseUntil = 0, idleText = '', pipWin = null;
+let fs = +LS.ls_fs || 28, offset = +LS.ls_off || 0;
+const cache = new Map();
+
+/* ---------- auth (Spotify PKCE, no client secret needed) ---------- */
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+
+async function login() {
+  const cid = $('#cid').value.trim();
+  if (!cid) { $('#err').textContent = 'Paste your Client ID first.'; return; }
+  LS.ls_cid = cid;
+  const verifier = b64u(crypto.getRandomValues(new Uint8Array(64)));
+  const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  LS.ls_verifier = verifier;
+  location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+    client_id: cid, response_type: 'code', redirect_uri: redirectUri,
+    scope: SCOPES, code_challenge_method: 'S256', code_challenge: challenge
+  });
+}
+
+async function tokenReq(body) {
+  const r = await fetch('https://accounts.spotify.com/api/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body)
+  });
+  if (!r.ok) throw new Error(await r.text());
+  const j = await r.json();
+  LS.ls_access = j.access_token;
+  if (j.refresh_token) LS.ls_refresh = j.refresh_token;
+  LS.ls_expires = Date.now() + j.expires_in * 1000 - 60000;
+}
+
+async function getToken() {
+  if (LS.ls_access && Date.now() < +LS.ls_expires) return LS.ls_access;
+  try {
+    await tokenReq({ grant_type: 'refresh_token', refresh_token: LS.ls_refresh, client_id: LS.ls_cid });
+  } catch (e) {
+    ['ls_access','ls_refresh','ls_expires'].forEach(k => delete LS[k]);
+    throw e;
+  }
+  return LS.ls_access;
+}
+
+/* ---------- lyrics ---------- */
+function parse(r) {
+  if (!r) return { none: 'No lyrics found for this song' };
+  if (r.instrumental) return { none: 'Instrumental ♪' };
+  if (r.syncedLyrics) {
+    const out = [];
+    for (const raw of r.syncedLyrics.split('\n')) {
+      const stamps = [...raw.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      if (!stamps.length) continue;
+      const text = raw.replace(/\[[^\]]*\]/g, '').trim();
+      for (const s of stamps) out.push({ t: +s[1] * 60 + +s[2], text });
+    }
+    out.sort((a, b) => a.t - b.t);
+    if (out.length) return { synced: true, lines: out };
+  }
+  if (r.plainLyrics) return { synced: false, lines: r.plainLyrics.split('\n').map(text => ({ text })) };
+  return { none: 'No lyrics found for this song' };
+}
+
+async function fetchLyrics(it) {
+  if (cache.has(it.id)) return cache.get(it.id);
+  const artist = it.artists[0].name, name = it.name;
+  const album = it.album ? it.album.name : '';
+  const dur = Math.round(it.duration_ms / 1000);
+  let res = null;
+  try {
+    const r = await fetch('https://lrclib.net/api/get?' + new URLSearchParams({ artist_name: artist, track_name: name, album_name: album, duration: dur }));
+    if (r.ok) res = await r.json();
+    if (!res) {
+      const clean = name.replace(/\s*[-–(\[].*$/, '').trim() || name;
+      for (const q of [name, clean]) {
+        const r2 = await fetch('https://lrclib.net/api/search?' + new URLSearchParams({ track_name: q, artist_name: artist }));
+        if (!r2.ok) continue;
+        const arr = await r2.json();
+        res = arr.find(x => x.syncedLyrics && Math.abs(x.duration - dur) <= 3) || arr.find(x => x.syncedLyrics) || arr[0] || null;
+        if (res) break;
+      }
+    }
+  } catch (e) { console.warn(e); }
+  const out = parse(res);
+  cache.set(it.id, out);
+  return out;
+}
+
+/* ---------- rendering ---------- */
+function msg(text) {
+  box.className = 'plain';
+  box.replaceChildren();
+  const d = document.createElement('div');
+  d.className = 'msg'; d.textContent = text;
+  box.append(d);
+  els = []; active = -1;
+}
+
+function render(l) {
+  if (l.none) return msg(l.none);
+  box.className = l.synced ? '' : 'plain';
+  box.replaceChildren();
+  l.lines.forEach(x => {
+    const d = document.createElement('div');
+    d.className = 'line';
+    d.textContent = x.text || '♪';
+    box.append(d);
+  });
+  els = [...box.children]; active = -1;
+  box.scrollTop = 0;
+}
+
+/* Look elements up inside the panel, not the document: when the panel is moved
+   into the pop-out window, document.querySelector can no longer find them. */
+const $p = s => panel.querySelector(s);
+
+function setMeta(title, artist, art) {
+  $p('#title').textContent = title;
+  $p('#artist').textContent = artist;
+  const img = $p('#art');
+  if (art) img.src = art; else img.removeAttribute('src');
+}
+
+async function loadTrack(it) {
+  const id = it.id;
+  const imgs = (it.album || it).images || [];
+  setMeta(it.name,
+    it.artists ? it.artists.map(a => a.name).join(', ') : (it.show ? it.show.name : ''),
+    (imgs[imgs.length - 1] || {}).url);
+  lyr = null;
+  if (it.type === 'episode') return msg('No lyrics for podcasts');
+  msg('Searching lyrics…');
+  const l = await fetchLyrics(it);
+  if (!cur || cur.id !== id) return;
+  lyr = l; render(l);
+}
+
+function position() {
+  if (!st) return 0;
+  return st.playing ? Math.min(st.progress + (performance.now() - st.at), st.duration) : st.progress;
+}
+
+function tick() {
+  if (!lyr || lyr.none || !lyr.synced || !els.length) return;
+  const pos = (position() + offset * 1000) / 1000;
+  let i = -1;
+  for (let k = 0; k < lyr.lines.length; k++) { if (lyr.lines[k].t <= pos) i = k; else break; }
+  if (i === active) return;
+  if (active >= 0 && els[active]) els[active].classList.remove('active');
+  active = i;
+  if (i >= 0) {
+    const el = els[i];
+    el.classList.add('active');
+    box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: 'smooth' });
+  }
+}
+
+/* ---------- polling ---------- */
+function setIdle(text) {
+  if (idleText === text) return;
+  idleText = text; cur = null; st = null; lyr = null;
+  setMeta('Nothing playing', '', '');
+  msg(text);
+}
+
+async function poll() {
+  if (busy || Date.now() < pauseUntil) return;
+  busy = true; lastPoll = Date.now();
+  try {
+    const token = await getToken();
+    const t0 = performance.now();
+    const r = await fetch(API, { headers: { Authorization: 'Bearer ' + token } });
+    const t1 = performance.now();
+    if (r.status === 204) return setIdle('Nothing playing — start a song in Spotify');
+    if (r.status === 429) { pauseUntil = Date.now() + (+r.headers.get('retry-after') || 10) * 1000; return; }
+    if (r.status === 401) { LS.ls_expires = 0; return; }
+    if (!r.ok) throw new Error('Spotify API ' + r.status);
+    const d = await r.json();
+    const it = d.item;
+    if (!it) return setIdle('Ad or unsupported item playing…');
+    idleText = '';
+    st = { progress: d.progress_ms, at: (t0 + t1) / 2, playing: d.is_playing, duration: it.duration_ms };
+    if (!cur || cur.id !== it.id) { cur = it; loadTrack(it); }
+  } catch (e) {
+    console.warn(e);
+    if (!LS.ls_refresh) location.reload();
+  } finally { busy = false; }
+}
+
+/* A Worker drives the timer: browsers throttle normal timers in background tabs,
+   workers keep ticking so lyrics stay in sync while you browse elsewhere. */
+function startLoop() {
+  const w = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(1),200)'])));
+  w.onmessage = () => {
+    tick();
+    const nearEnd = st && st.playing && st.duration - position() < 400;
+    const every = nearEnd ? 1200 : 4000;
+    if (Date.now() - lastPoll > every) poll();
+  };
+  poll();
+}
+
+/* ---------- pop-out (always-on-top mini window) ---------- */
+async function popOut() {
+  if (pipWin) { pipWin.close(); return; }
+  if ('documentPictureInPicture' in window) {
+    pipWin = await documentPictureInPicture.requestWindow({ width: 380, height: 520 });
+    document.querySelectorAll('style').forEach(s => pipWin.document.head.append(s.cloneNode(true)));
+    pipWin.document.body.append(panel);
+    panel.classList.add('compact');
+    document.body.classList.add('popped');
+    pipWin.addEventListener('pagehide', () => {
+      document.body.append(panel);
+      panel.classList.remove('compact');
+      document.body.classList.remove('popped');
+      pipWin = null;
+    });
+  } else {
+    // Firefox / Safari: a small separate window (snap it next to your other app)
+    window.open(location.pathname + '?mini=1', 'lyricsmini', 'popup,width=380,height=520');
+  }
+}
+
+/* ---------- controls ---------- */
+function applyFs() { panel.style.setProperty('--fs', fs + 'px'); LS.ls_fs = fs; }
+function applyOff() { $p('#off').textContent = (offset >= 0 ? '+' : '') + offset.toFixed(1) + 's'; LS.ls_off = offset; }
+$('#fsUp').onclick = () => { fs = Math.min(64, fs + 2); applyFs(); };
+$('#fsDown').onclick = () => { fs = Math.max(14, fs - 2); applyFs(); };
+$('#offUp').onclick = () => { offset = Math.round((offset + 0.5) * 10) / 10; applyOff(); };
+$('#offDown').onclick = () => { offset = Math.round((offset - 0.5) * 10) / 10; applyOff(); };
+$('#pop').onclick = popOut;
+$('#logout').onclick = () => { Object.keys(LS).filter(k => k.startsWith('ls_') && k !== 'ls_cid').forEach(k => delete LS[k]); location.href = location.pathname; };
+$('#connect').onclick = login;
+
+/* ---------- boot ---------- */
+(async () => {
+  if (location.hostname === 'localhost') { location.replace(location.href.replace('localhost', '127.0.0.1')); return; }
+  $('#redir').textContent = redirectUri;
+  $('#cid').value = LS.ls_cid || '';
+  const q = new URLSearchParams(location.search);
+  if (q.get('error')) { $('#setup').hidden = false; $('#err').textContent = 'Spotify said: ' + q.get('error'); return; }
+  if (q.get('code')) {
+    try {
+      await tokenReq({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: redirectUri, client_id: LS.ls_cid, code_verifier: LS.ls_verifier });
+    } catch (e) { $('#setup').hidden = false; $('#err').textContent = 'Login failed: ' + e.message; return; }
+    history.replaceState({}, '', location.pathname);
+  }
+  if (!LS.ls_refresh) { $('#setup').hidden = false; return; }
+  panel.hidden = false;
+  if (isMini) panel.classList.add('compact');
+  applyFs(); applyOff();
+  msg('Waiting for Spotify…');
+  startLoop();
+})();
+</script>
+</body>
+</html>
