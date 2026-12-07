@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Live Lyrics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap">
 <style>
 :root{--bg:#121212;--fg:#fff;--dim:#8a8a8a;--accent:#1ed760;--card:#1e1e1e}
 *{box-sizing:border-box}
@@ -21,27 +24,50 @@ code{background:var(--card);padding:2px 6px;border-radius:4px;user-select:all}
 #placeholder{display:none;height:100vh;align-items:center;justify-content:center;color:var(--dim);text-align:center;padding:20px}
 body.popped #placeholder{display:flex}
 
-#panel{position:relative;display:flex;flex-direction:column;height:100vh;--fs:28px}
-#head{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid #262626}
-#art{width:48px;height:48px;border-radius:6px;background:var(--card);object-fit:cover;flex:none}
+#panel{position:relative;overflow:hidden;display:flex;flex-direction:column;height:100vh;--fs:28px;--h:141;--s:70%;
+  --fg:#fff;--dim:rgba(255,255,255,.58);--chip:rgba(255,255,255,.12);--barbg:rgba(14,14,14,.78);--accent:hsl(var(--h) var(--s) 66%);
+  background:linear-gradient(165deg,hsl(var(--h) calc(var(--s)*.6) 24%),hsl(var(--h) calc(var(--s)*.6) 7%));
+  color:var(--fg);font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+#panel[data-theme=black]{background:#000}
+#panel[data-theme=light]{--fg:#16161a;--dim:rgba(0,0,0,.55);--chip:rgba(0,0,0,.07);--barbg:rgba(250,250,252,.86);--accent:hsl(var(--h) var(--s) 36%);background:#f4f4f6}
+#bg{position:absolute;inset:-20%;background:center/cover;filter:blur(48px) saturate(1.5);opacity:.4;pointer-events:none}
+#panel:not([data-theme=album]) #bg{display:none}
+#head,#bar,#lyrics{position:relative;z-index:1}
+
+#head{display:flex;gap:12px;align-items:center;padding:14px 16px 10px}
+#art{width:52px;height:52px;border-radius:8px;background:var(--chip);object-fit:cover;flex:none;box-shadow:0 6px 20px rgba(0,0,0,.35)}
 #meta{min-width:0;flex:1}
 #title,#artist{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#title{font-weight:700}
-#artist{color:var(--dim);font-size:.85em}
-#bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 12px;border-bottom:1px solid #262626;font-size:.8em}
-#off{color:var(--dim);min-width:3.2em;text-align:center}
-#panel.compact #bar{display:none;position:absolute;left:0;right:0;bottom:0;background:rgba(18,18,18,.96);border-top:1px solid #262626;border-bottom:0;z-index:2}
+#title{font-weight:700;letter-spacing:-.01em}
+#artist{color:var(--dim);font-size:.85em;font-weight:500}
+
+#bar{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;padding:4px 12px 8px;color:var(--dim);font-size:.8em}
+.ib{width:32px;height:32px;padding:0;display:grid;place-items:center;border:0;border-radius:50%;background:transparent;color:inherit;transition:background .15s,color .15s}
+.ib:hover{background:var(--chip);color:var(--fg)}
+.ib svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#off{min-width:3.4em;text-align:center;font-variant-numeric:tabular-nums}
+.sp{flex:1}
+
+#prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--chip);z-index:3;pointer-events:none}
+#prog i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s linear}
+
+#panel.compact #head{padding:10px 12px 6px}
+#panel.compact #art{width:38px;height:38px;border-radius:6px}
+#panel.compact #bar{display:none;position:absolute;left:0;right:0;bottom:3px;background:var(--barbg);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);z-index:2;padding:6px 8px}
 #panel.compact:hover #bar{display:flex}
 
-#lyrics{position:relative;flex:1;overflow-y:auto;padding:40vh 16px;text-align:center;scrollbar-width:none;
+#lyrics{flex:1;overflow-y:auto;padding:40vh 20px;text-align:center;scrollbar-width:none;
   -webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
 #lyrics::-webkit-scrollbar{display:none}
-.line{font-size:var(--fs);font-weight:700;line-height:1.3;margin:.45em 0;opacity:.32;transform:scale(.96);transition:opacity .25s,transform .25s,color .25s}
-.line.active{opacity:1;transform:scale(1);color:var(--accent)}
-#lyrics.plain{padding:16px 16px 60px}
-#lyrics.plain .line{opacity:.9;font-weight:600;transform:none}
+.line{font-size:var(--fs);font-weight:700;letter-spacing:-.02em;line-height:1.3;margin:.5em 0;transform:scale(.94);
+  opacity:max(.16,calc(1 - var(--d,3)*.26));filter:blur(calc(var(--d,3)*.6px));
+  transition:opacity .35s,filter .35s,transform .35s,color .35s}
+.line.active{transform:scale(1.03);color:var(--accent);font-weight:800}
+#lyrics.plain{padding:16px 20px 60px}
+#lyrics.plain .line{opacity:.9;font-weight:600;transform:none;filter:none}
 .msg{color:var(--dim);font-size:1rem;margin-top:-30vh;padding:0 10px}
 #lyrics.plain .msg{margin-top:20vh}
+@media (prefers-reduced-motion:reduce){.line,#prog i{transition:none}}
 </style>
 </head>
 <body>
@@ -62,21 +88,26 @@ body.popped #placeholder{display:flex}
 
 <div id="placeholder">Lyrics are floating in the pop-out window.<br>Close it to bring them back here.</div>
 
-<div id="panel" hidden>
+<div id="panel" hidden data-theme="album">
+  <div id="bg"></div>
   <div id="head">
-    <img id="art" alt="">
+    <img id="art" alt="" crossorigin="anonymous">
     <div id="meta"><div id="title">Waiting for Spotify…</div><div id="artist"></div></div>
   </div>
   <div id="bar">
-    <button id="fsDown" title="Smaller text">A−</button>
-    <button id="fsUp" title="Larger text">A+</button>
-    <button id="offDown" title="Lyrics appear later">Sync −</button>
+    <button class="ib" id="fsDown" title="Smaller text"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5.2 13.5h6.6M16 12h5"/></svg></button>
+    <button class="ib" id="fsUp" title="Larger text"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5.2 13.5h6.6M18.5 9.5v5M16 12h5"/></svg></button>
+    <span class="sp"></span>
+    <button class="ib" id="offDown" title="Lyrics appear later"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
     <span id="off">0.0s</span>
-    <button id="offUp" title="Lyrics appear earlier">Sync +</button>
-    <button id="pop" title="Float lyrics in a small always-on-top window">⧉ Pop out</button>
-    <button id="logout">Log out</button>
+    <button class="ib" id="offUp" title="Lyrics appear earlier"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    <span class="sp"></span>
+    <button class="ib" id="theme" title="Change theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+    <button class="ib" id="pop" title="Float lyrics in a small always-on-top window"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
+    <button class="ib" id="logout" title="Log out"><svg viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M16 8l4 4-4 4M20 12H9"/></svg></button>
   </div>
   <div id="lyrics"></div>
+  <div id="prog"><i></i></div>
 </div>
 
 <script>
@@ -88,6 +119,7 @@ const redirectUri = location.origin + location.pathname;
 const isMini = new URLSearchParams(location.search).has('mini');
 
 const panel = $('#panel'), box = $('#lyrics');
+const progEl = panel.querySelector('#prog i');
 let st = null, cur = null, lyr = null, els = [], active = -1;
 let busy = false, lastPoll = 0, pauseUntil = 0, idleText = '', pipWin = null;
 let fs = +LS.ls_fs || 28, offset = +LS.ls_off || 0;
@@ -205,11 +237,50 @@ function render(l) {
    into the pop-out window, document.querySelector can no longer find them. */
 const $p = s => panel.querySelector(s);
 
-function setMeta(title, artist, art) {
+function setHue(r, g, b) {
+  let h = 141, s = 70;
+  if (r != null) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < .05) s = 0;
+    else {
+      h = mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      h = Math.round(h * 60);
+      s = Math.round(Math.min(85, Math.max(45, d / (1 - Math.abs(mx + mn - 1)) * 100)));
+    }
+  }
+  panel.style.setProperty('--h', h);
+  panel.style.setProperty('--s', s + '%');
+}
+
+/* Average the cover's colours, favouring vivid pixels, to tint the whole panel. */
+function pickColor(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = c.height = 16;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, 16, 16);
+    const p = x.getImageData(0, 0, 16, 16).data;
+    let R = 0, G = 0, B = 0, W = 0;
+    for (let i = 0; i < p.length; i += 4) {
+      const mx = Math.max(p[i], p[i + 1], p[i + 2]), mn = Math.min(p[i], p[i + 1], p[i + 2]);
+      const sat = mx ? (mx - mn) / mx : 0, w = .03 + sat * sat * mx / 255;
+      R += p[i] * w; G += p[i + 1] * w; B += p[i + 2] * w; W += w;
+    }
+    setHue(R / W, G / W, B / W);
+  } catch (e) { setHue(); }
+}
+
+function setMeta(title, artist, art, bg) {
   $p('#title').textContent = title;
   $p('#artist').textContent = artist;
+  $p('#bg').style.backgroundImage = bg ? 'url("' + bg + '")' : 'none';
   const img = $p('#art');
-  if (art) img.src = art; else img.removeAttribute('src');
+  img.onload = () => pickColor(img);
+  img.onerror = () => {
+    if (img.crossOrigin) { img.removeAttribute('crossorigin'); img.src = art; } else setHue();
+  };
+  if (art) { img.crossOrigin = 'anonymous'; img.src = art; }
+  else { img.removeAttribute('src'); setHue(); }
 }
 
 async function loadTrack(it) {
@@ -217,7 +288,7 @@ async function loadTrack(it) {
   const imgs = (it.album || it).images || [];
   setMeta(it.name,
     it.artists ? it.artists.map(a => a.name).join(', ') : (it.show ? it.show.name : ''),
-    (imgs[imgs.length - 1] || {}).url);
+    (imgs[imgs.length - 1] || {}).url, (imgs[1] || imgs[0] || {}).url);
   lyr = null;
   if (it.type === 'episode') return msg('No lyrics for podcasts');
   msg('Searching lyrics…');
@@ -232,6 +303,7 @@ function position() {
 }
 
 function tick() {
+  progEl.style.width = st && st.duration ? Math.min(100, position() / st.duration * 100) + '%' : '0%';
   if (!lyr || lyr.none || !lyr.synced || !els.length) return;
   const pos = (position() + offset * 1000) / 1000;
   let i = -1;
@@ -239,6 +311,7 @@ function tick() {
   if (i === active) return;
   if (active >= 0 && els[active]) els[active].classList.remove('active');
   active = i;
+  els.forEach((el, k) => el.style.setProperty('--d', Math.min(4, Math.abs(k - i))));
   if (i >= 0) {
     const el = els[i];
     el.classList.add('active');
@@ -296,7 +369,7 @@ async function popOut() {
   if (pipWin) { pipWin.close(); return; }
   if ('documentPictureInPicture' in window) {
     pipWin = await documentPictureInPicture.requestWindow({ width: 380, height: 520 });
-    document.querySelectorAll('style').forEach(s => pipWin.document.head.append(s.cloneNode(true)));
+    document.querySelectorAll('style,link[rel=stylesheet]').forEach(s => pipWin.document.head.append(s.cloneNode(true)));
     pipWin.document.body.append(panel);
     panel.classList.add('compact');
     document.body.classList.add('popped');
@@ -320,6 +393,10 @@ $('#fsDown').onclick = () => { fs = Math.max(14, fs - 2); applyFs(); };
 $('#offUp').onclick = () => { offset = Math.round((offset + 0.5) * 10) / 10; applyOff(); };
 $('#offDown').onclick = () => { offset = Math.round((offset - 0.5) * 10) / 10; applyOff(); };
 $('#pop').onclick = popOut;
+const THEMES = ['album', 'black', 'light'];
+let theme = THEMES.includes(LS.ls_theme) ? LS.ls_theme : 'album';
+function applyTheme() { panel.dataset.theme = theme; LS.ls_theme = theme; $p('#theme').title = 'Theme: ' + theme; }
+$('#theme').onclick = () => { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; applyTheme(); };
 $('#logout').onclick = () => { Object.keys(LS).filter(k => k.startsWith('ls_') && k !== 'ls_cid').forEach(k => delete LS[k]); location.href = location.pathname; };
 $('#connect').onclick = login;
 
@@ -339,7 +416,7 @@ $('#connect').onclick = login;
   if (!LS.ls_refresh) { $('#setup').hidden = false; return; }
   panel.hidden = false;
   if (isMini) panel.classList.add('compact');
-  applyFs(); applyOff();
+  applyFs(); applyOff(); applyTheme();
   msg('Waiting for Spotify…');
   startLoop();
 })();
