@@ -59,7 +59,7 @@ body.popped #placeholder{display:flex}
 #lyrics{flex:1;overflow-y:auto;padding:40vh 20px;text-align:center;scrollbar-width:none;
   -webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
 #lyrics::-webkit-scrollbar{display:none}
-.line{font-size:var(--fs);font-weight:700;letter-spacing:-.02em;line-height:1.3;margin:.5em 0;transform:scale(.94);
+.line{font-size:calc(var(--fs)*var(--k,1));font-weight:700;letter-spacing:-.02em;line-height:1.3;margin:.5em 0;transform:scale(.94);
   opacity:max(.16,calc(1 - var(--d,3)*.26));filter:blur(calc(var(--d,3)*.6px));
   transition:opacity .35s,filter .35s,transform .35s,color .35s}
 .line.active{transform:scale(1.03);color:var(--accent);font-weight:800}
@@ -67,7 +67,24 @@ body.popped #placeholder{display:flex}
 #lyrics.plain .line{opacity:.9;font-weight:600;transform:none;filter:none}
 .msg{color:var(--dim);font-size:1rem;margin-top:-30vh;padding:0 10px}
 #lyrics.plain .msg{margin-top:20vh}
-@media (prefers-reduced-motion:reduce){.line,#prog i{transition:none}}
+#tp{display:flex;gap:2px;flex:none}
+#panel.compact #tp{opacity:0;transition:opacity .2s}
+#panel.compact:hover #tp{opacity:1}
+.line.seekable{cursor:pointer}
+.line.seekable:hover{opacity:1;filter:none}
+@keyframes swap{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.swap{animation:swap .55s cubic-bezier(.2,.7,.2,1)}
+#toast{position:absolute;left:50%;bottom:14px;transform:translate(-50%,16px);max-width:90%;padding:8px 14px;border-radius:999px;background:var(--barbg);color:var(--fg);
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);font-size:.8rem;text-align:center;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:5}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#panel:fullscreen{--k:1.7}
+#panel:fullscreen #head{padding:28px 6vw 12px}
+#panel:fullscreen #art{width:76px;height:76px}
+#panel:fullscreen #title{font-size:1.5em}
+#panel:fullscreen #lyrics{padding-left:8vw;padding-right:8vw}
+#panel:fullscreen #bar{opacity:0;transition:opacity .3s}
+#panel:fullscreen:hover #bar{opacity:1}
+@media (prefers-reduced-motion:reduce){.line,#prog i{transition:none}.swap{animation:none}}
 </style>
 </head>
 <body>
@@ -93,6 +110,11 @@ body.popped #placeholder{display:flex}
   <div id="head">
     <img id="art" alt="" crossorigin="anonymous">
     <div id="meta"><div id="title">Waiting for Spotify…</div><div id="artist"></div></div>
+    <div id="tp">
+      <button class="ib" id="prev" title="Previous (Premium)"><svg viewBox="0 0 24 24"><path d="M6 5v14"/><path d="M19 5 9 12l10 7z" fill="currentColor"/></svg></button>
+      <button class="ib" id="play" title="Play / pause (Premium)"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>
+      <button class="ib" id="next" title="Next (Premium)"><svg viewBox="0 0 24 24"><path d="M18 5v14"/><path d="M5 5l10 7-10 7z" fill="currentColor"/></svg></button>
+    </div>
   </div>
   <div id="bar">
     <button class="ib" id="fsDown" title="Smaller text"><svg viewBox="0 0 24 24"><path d="M3 18 8.5 5 14 18M5.2 13.5h6.6M16 12h5"/></svg></button>
@@ -102,24 +124,58 @@ body.popped #placeholder{display:flex}
     <span id="off">0.0s</span>
     <button class="ib" id="offUp" title="Lyrics appear earlier"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
     <span class="sp"></span>
+    <button class="ib" id="full" title="Fullscreen"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button class="ib" id="theme" title="Change theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
     <button class="ib" id="pop" title="Float lyrics in a small always-on-top window"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg></button>
     <button class="ib" id="logout" title="Log out"><svg viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M16 8l4 4-4 4M20 12H9"/></svg></button>
   </div>
   <div id="lyrics"></div>
+  <div id="toast"></div>
   <div id="prog"><i></i></div>
 </div>
 
 <script>
 const $ = s => document.querySelector(s);
 const LS = localStorage;
-const SCOPES = 'user-read-currently-playing user-read-playback-state';
+const SCOPES = 'user-read-currently-playing user-read-playback-state user-modify-playback-state';
 const API = 'https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode';
 const redirectUri = location.origin + location.pathname;
 const isMini = new URLSearchParams(location.search).has('mini');
 
 const panel = $('#panel'), box = $('#lyrics');
-const progEl = panel.querySelector('#prog i');
+const progEl = panel.querySelector('#prog i'), playIco = panel.querySelector('#play svg');
+const PLAY = '<path d="M8 5v14l11-7z" fill="currentColor"/>';
+const PAUSE = '<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor"/>';
+
+let toastT;
+function toast(t) {
+  const e = panel.querySelector('#toast');
+  e.textContent = t; e.classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), 4000);
+}
+function anim(el) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); }
+
+/* Playback controls and seeking (Spotify Premium + the modify-playback permission) */
+async function ctl(method, path) {
+  try {
+    const r = await fetch('https://api.spotify.com/v1/me/player/' + path, { method, headers: { Authorization: 'Bearer ' + await getToken() } });
+    if (r.status === 403) return toast('Needs Spotify Premium. If you have it, log out and connect again.');
+    if (r.status === 404) return toast('No active Spotify device found');
+    if (!r.ok) throw new Error(r.status);
+    setTimeout(() => { lastPoll = 0; }, 500);
+  } catch (e) { console.warn(e); toast('Could not reach Spotify'); }
+}
+function seekTo(t) {
+  const ms = Math.max(0, Math.round((t - offset) * 1000));
+  if (st) { st.progress = ms; st.at = performance.now(); }
+  ctl('PUT', 'seek?position_ms=' + ms);
+}
+function toggleFull() {
+  if (pipWin) return toast('Close the pop-out to use fullscreen');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else panel.requestFullscreen().catch(() => toast('Fullscreen is not available here'));
+}
+document.addEventListener('fullscreenchange', () => { els.forEach(e => e.classList.remove('active')); active = -2; });
 let st = null, cur = null, lyr = null, els = [], active = -1;
 let busy = false, lastPoll = 0, pauseUntil = 0, idleText = '', pipWin = null;
 let fs = +LS.ls_fs || 28, offset = +LS.ls_off || 0;
@@ -225,12 +281,13 @@ function render(l) {
   box.replaceChildren();
   l.lines.forEach(x => {
     const d = document.createElement('div');
-    d.className = 'line';
+    d.className = 'line' + (l.synced ? ' seekable' : '');
+    if (l.synced) d.onclick = () => seekTo(x.t);
     d.textContent = x.text || '♪';
     box.append(d);
   });
   els = [...box.children]; active = -1;
-  box.scrollTop = 0;
+  box.scrollTop = 0; anim(box);
 }
 
 /* Look elements up inside the panel, not the document: when the panel is moved
@@ -285,6 +342,7 @@ function setMeta(title, artist, art, bg) {
 
 async function loadTrack(it) {
   const id = it.id;
+  anim($p('#head'));
   const imgs = (it.album || it).images || [];
   setMeta(it.name,
     it.artists ? it.artists.map(a => a.name).join(', ') : (it.show ? it.show.name : ''),
@@ -303,6 +361,8 @@ function position() {
 }
 
 function tick() {
+  const pl = !!(st && st.playing);
+  if (playIco.dataset.p !== String(pl)) { playIco.dataset.p = pl; playIco.innerHTML = pl ? PAUSE : PLAY; }
   progEl.style.width = st && st.duration ? Math.min(100, position() / st.duration * 100) + '%' : '0%';
   if (!lyr || lyr.none || !lyr.synced || !els.length) return;
   const pos = (position() + offset * 1000) / 1000;
@@ -393,6 +453,14 @@ $('#fsDown').onclick = () => { fs = Math.max(14, fs - 2); applyFs(); };
 $('#offUp').onclick = () => { offset = Math.round((offset + 0.5) * 10) / 10; applyOff(); };
 $('#offDown').onclick = () => { offset = Math.round((offset - 0.5) * 10) / 10; applyOff(); };
 $('#pop').onclick = popOut;
+$('#full').onclick = toggleFull;
+$('#prev').onclick = () => ctl('POST', 'previous');
+$('#next').onclick = () => ctl('POST', 'next');
+$('#play').onclick = () => {
+  const play = !(st && st.playing);
+  if (st) { st.progress = position(); st.at = performance.now(); st.playing = play; }
+  ctl('PUT', play ? 'play' : 'pause');
+};
 const THEMES = ['album', 'black', 'light'];
 let theme = THEMES.includes(LS.ls_theme) ? LS.ls_theme : 'album';
 function applyTheme() { panel.dataset.theme = theme; LS.ls_theme = theme; $p('#theme').title = 'Theme: ' + theme; }
